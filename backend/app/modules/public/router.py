@@ -8,10 +8,16 @@ from app.modules.catalog.schemas import (
     ComplexRead,
     LeadCreate,
     LeadReceipt,
+    PublicCompanyRead,
 )
 from app.modules.public import service
 
 router = APIRouter(prefix="/api/v1/companies/{slug}", tags=["Public"])
+
+
+@router.get("/profil", response_model=PublicCompanyRead)
+async def profile(slug: str, session: SessionDep) -> PublicCompanyRead:
+    return await service.profile(slug=slug, session=session)
 
 
 @router.get("/kvartiralar", response_model=list[ApartmentRead])

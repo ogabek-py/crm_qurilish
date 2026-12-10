@@ -19,12 +19,26 @@ class ApartmentRead(BaseModel):
     availability: str
 
 
+class PublicCompanyRead(BaseModel):
+    """Non-sensitive company identity for the public catalogue shell."""
+
+    slug: str
+    name: str
+    demo: bool
+
+
 class LeadCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     full_name: str = Field(min_length=2, max_length=80)
     phone: str = Field(pattern="^\\+998\\d{9}$")
     apartment_id: int = Field(gt=0)
     consent: Literal[True]
+    request_key: str | None = Field(
+        default=None,
+        min_length=16,
+        max_length=64,
+        pattern="^[A-Za-z0-9_-]+$",
+    )
 
     @field_validator("full_name")
     @classmethod

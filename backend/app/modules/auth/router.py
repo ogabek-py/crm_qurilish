@@ -11,8 +11,8 @@ router = APIRouter(prefix="/api/v1/auth", tags=["Auth"])
 
 
 @router.get("/me")
-def me(user: UserDep):
-    return service.me(user=user)
+async def me(user: UserDep, session: SessionDep):
+    return await service.me(user=user, session=session)
 
 
 @router.post("/login")

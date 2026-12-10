@@ -2,9 +2,9 @@
 
 Bu yangi SaaS yoki login demo emas: **20-darsdagi construction-crm** shu nom,
 API URLlari va DB tarixi bilan `backend/app/modules` tuzilmasiga ko‘chirildi.
-`frontend/` ZIPda haqiqatan bo‘sh; Next.js va uning Dockerfile’lari 23-darsda qo‘shiladi.
-Python 3.11, FastAPI, async SQLModel/SQLAlchemy + psycopg, PostgreSQL 18 ishlatiladi.
-Alembic va interaktiv CLI alohida sync connection ishlatadi.
+`frontend/` endi Next.js App Router bilan to‘ldirilgan: ommaviy xonadon katalogi
+va xodimlar CRM’i. Python 3.11, FastAPI, async SQLModel/SQLAlchemy + psycopg,
+PostgreSQL 18 ishlatiladi. Alembic va interaktiv CLI alohida sync connection ishlatadi.
 
 ## Tuzilma
 
@@ -24,20 +24,34 @@ construction-crm/
 │   │   │   └── inventory/{router.py,schemas.py,service.py}
 │   │   ├── main.py
 │   │   ├── seed.py
+│   │   ├── seed_demo.py          # opt-in, empty DB only, separate demo stack
 │   │   ├── bootstrap.py
 │   │   └── restrict_runtime.py
 │   ├── tests/test_crm.py
+│   ├── alembic/versions/
 │   ├── alembic.ini
 │   ├── Dockerfile
 │   ├── Dockerfile.dev
 │   ├── pyproject.toml
 │   └── uv.lock
-├── frontend/                       # bo‘sh, ZIP folder entry sifatida saqlanadi
+├── frontend/                      # Next.js App Router (buyer landing + CRM)
+│   ├── src/app/                   # /, /kirish, /crm/*
+│   ├── src/features/{landing,crm,auth,shell}/
+│   ├── src/components/ui/
+│   ├── src/lib/{api,types,stage,format,landing-model,server}.ts
+│   ├── src/styles/
+│   ├── public/fonts/              # self-hosted Manrope + Instrument Serif
+│   ├── Dockerfile, Dockerfile.dev
+│   └── package.json, pnpm-lock.yaml
 ├── deploy/                        # rollar, Nginx, backup va release
-├── scripts/                       # env generatori va izolatsiyalangan test
+├── scripts/                       # env generatori, izolatsiyalangan test, demo stack
+├── docs/ux-review.md
+├── PRODUCT.md
+├── DESIGN.md
 ├── .env.example
 ├── docker-compose.yml
 ├── docker-compose.dev.yml
+├── docker-compose.demo.yml
 ├── AGENTS.md
 └── Makefile
 ```
@@ -106,6 +120,53 @@ tanlang; terminalga ko‘rinmay teriladi. Seed mavjud kompaniya bor bazada rad e
 Production’da demo seed ishlatmang; birinchi haqiqiy company/admin uchun faqat
 interaktiv bootstrap’dan foydalaning.
 
+## 2.1 Frontend va izolatsiyalangan demo stack
+
+Ommaviy katalog va CRM bir Next.js ilovasida: `/` — xaridor sahifasi, `/kirish` va
+`/crm/*` — xodimlar ish maydoni. Brauzer API’ga bir origin’dagi `/api/v1/*` rewrite
+orqali murojaat qiladi; tokenlar `sessionStorage`da, refresh rotation saqlanadi.
+
+Demo stack **alohida Compose project va alohida volume** ishlatadi. U asosiy
+`construction-crm` bazasiga tegmaydi va faqat bo‘sh bazada seed qiladi:
+
+```bash
+DEMO_ADMIN_PASSWORD='kamida-12-belgi' bash scripts/demo.sh
+```
+
+Windows’da Git Bash yoki WSL kerak. Skript `crm-demo` projectini, `18013` API va
+`13000` frontend portini ishlatadi. Natija:
+
+- `http://localhost:13000/` — 4 blok × 7 qavat × 2 xonadon = 56 xonadonli demo katalog;
+- `http://localhost:13000/kirish` — `demo-admin`, `demo-seller`, `demo-viewer`;
+- parol — `DEMO_ADMIN_PASSWORD`.
+
+To‘xtatish va demo volume’ini o‘chirish (faqat shu project):
+
+```bash
+docker compose -p crm-demo --env-file .env -f docker-compose.yml -f docker-compose.demo.yml down -v
+```
+
+Frontend’ni lokal node bilan ishlatish:
+
+```bash
+cd frontend
+cmd /c "pnpm install"      # PowerShell’da pnpm.ps1 bloklangan bo‘lsa
+cmd /c "pnpm dev"          # http://localhost:3000, API_INTERNAL_URL backend’ga
+cmd /c "pnpm typecheck"
+cmd /c "pnpm test"
+cmd /c "pnpm build"
+```
+
+`next.config.mjs` `/api/v1/:path*`ni `API_INTERNAL_URL` (default
+`http://127.0.0.1:8012`)ga proksi qiladi. Demo Compose’da bu `http://backend:8000`
+va `ALLOWED_HOSTS`ga `backend` qo‘shiladi. `PUBLIC_COMPANY_SLUG` qaysi kompaniya
+katalogi ochilishini belgilaydi (default `demo-a`); `demo-*` slug’lar UI’da
+«Demo» belgisi bilan ko‘rinadi.
+
+Ko‘rinish va o‘lchangan natijalar: `docs/screenshots` (before/after, 1440 va 390)
+va `docs/ux-review.md`. 3D yuklanish/FPS faqat sahifadagi “Texnik ko‘rsatkich”
+disclosure’ida ko‘rsatiladi; o‘lchanmagan raqam yozilmaydi.
+
 ## 3. Saqlangan API kontrakti
 
 Swagger Authorize uchun `/api/v1/auth/login`ga **form username/password** yuboriladi.
@@ -114,10 +175,21 @@ yaratiladi. Mavjud xususiyatlar saqlangan:
 
 - `/api/v1/auth/login`, `/refresh`, `/me`, `/logout-all`: access JWT, refresh rotation,
   ishlatilgan refresh qayta yuborilsa sessiya bekor bo‘lishi, credential version.
-- `/api/v1/companies/{slug}/majmualar`, `/kvartiralar`, `/arizalar`: ochiq katalog/ariza.
-- `/api/v1/crm/arizalar`: company bo‘yicha filtr, bosqich va version tekshiruvi.
+  `/me` endi `company_slug` va `company_name`ni ham qaytaradi (demo belgisi uchun).
+- `/api/v1/companies/{slug}/profil`, `/majmualar`, `/kvartiralar`, `/arizalar`:
+  ochiq katalog/ariza. `arizalar` ixtiyoriy `request_key` qabul qiladi va takroriy
+  yuborishda o‘sha arizani qaytaradi (idempotent).
+- `/api/v1/crm/arizalar`: company bo‘yicha filtr, boyitilgan xonadon konteksti,
+  bosqich va version tekshiruvi.
+- `/api/v1/crm/arizalar/{id}/izohlar`: ichki eslatma/qo‘ng‘iroq/uchrashuv tarixi.
+- `/api/v1/crm/dashboard?days=7|30|90`: bitta davr va bitta manbadan kunlik dinamika,
+  bosqichlar, konversiya va xonadon holati.
 - `/api/v1/crm/users`, `/{user_id}/deactivate`, `/audit`: faqat company admini.
 - `/api/v1/crm/catalog/*`, `/api/v1/crm/inventory/*`: mavjud CRUD va narx amallari.
+
+Xonadon `availability`ni qo‘lda o‘zgartirish endpointi **yo‘q**; sotuv faqat bron
+tasdiqlash oqimi orqali bo‘lishi kerak. Shu sababli `won` bosqichi Kanban’da ham,
+karta sahifasida ham faol tugma emas — qoida matn bilan ko‘rsatiladi.
 
 Admin/seller/viewer huquqlari, audit va 404 orqali begona company obyektini
 yashirish saqlangan. Navbat, Redis, Celery va MinIO hozirgi minimal tarkibga kirmaydi.
@@ -132,9 +204,10 @@ hostdagi DB yoki `crm-lesson21-local_db_data` volume’idan mustaqil.
 2. Eski bazaning backupini **eski ulanish bilan** oling. `pg_dump -Fc` ishlating.
    Containerdagi PostgreSQL 18 uchun o‘sha image’dagi pg_dump eng qulay.
    Alohida bazaga restore qilib kompaniya, user va yozuvlar sonini tekshiring.
-3. To‘rtta revision o‘zgarmagan: `19_catalog → 19_source → 20_identity → 20_refresh`.
-   Yangi papkada migrations o‘rniga `backend/alembic` bor. `alembic stamp` yoki
-   jadvallarni qayta yaratish kerak emas.
+3. To‘rtta eski revision o‘zgarmagan: `19_catalog → 19_source → 20_identity →
+   20_refresh`; ustiga faqat qo‘shimcha `21_lead_activity` qo‘shildi (lead
+   `request_key`, `lead_notes`). Yangi papkada migrations o‘rniga
+   `backend/alembic` bor. `alembic stamp` yoki jadvallarni qayta yaratish kerak emas.
 4. Ayni Engine’da mavjud volume’dan foydalanilsa, to‘g‘ri nomni `docker volume ls`
    bilan topib alohida override yozing; quyidagi `name`ni o‘zingiznikiga almashtiring:
 
@@ -174,10 +247,15 @@ Production’da `--reload` va source bind mount yo‘q.
 bash scripts/test.sh
 ```
 
-Skript alohida Compose project/volume va 18012 port ishlatadi. Tugaganda faqat
-o‘sha test volume’ini `down -v` bilan o‘chiradi. Port band bo‘lsa skriptdagi test
-portini almashtiring. Testlar tenant chegarasi, login/refresh reuse, RBAC,
-deactivate/logout, DBda saqlanish va runtime rolning DDLni bajara olmasligini tekshiradi.
+Skript alohida Compose project/volume va 18012 port ishlatadi. Bash yo‘q Windows’da
+o‘sha buyruqlarni PowerShell’da qo‘lda bajaring: `docker compose -p <noyob-nom>
+--env-file .env -f docker-compose.yml -f docker-compose.dev.yml up -d --build --wait`,
+`exec -T -e ENVIRONMENT=test backend pytest -q`, oxirida `down -v`. Tugaganda faqat
+o‘sha test volume’ini `down -v` bilan o‘chiradi. Port band bo‘lsa test portini
+almashtiring. Testlar tenant chegarasi, login/refresh reuse, RBAC,
+deactivate/logout, DBda saqlanish, runtime rolning DDLni bajara olmasligi,
+`request_key` idempotentligi, boyitilgan ariza konteksti, izohlar izolatsiyasi va
+dashboard davrini tekshiradi.
 
 Make o‘rnatilgan bo‘lsa `make config`, `make build`, `make up`, `make dev`,
 `make logs`, `make down`, `make test`, `make backup` bor. Make majburiy emas.
@@ -195,9 +273,10 @@ Nginx HTTPS/rate limit namunasi. **ZIPni ochishning o‘zi real deploy emas.**
 2. Alohida deploy user uchun `/srv/construction-crm` yarating va shu loyihaga
    egalik bering. Docker guruhiga faqat ishonchli deploy userni qo‘shing.
 3. Loyiha fayllarini joylang, serverda `python3 scripts/init_env.py` bajaring.
-   `.env`da `ENVIRONMENT=production`, `ALLOWED_HOSTS`ga API domenini qo‘shing;
-   localhost va 127.0.0.1 healthcheck uchun qolsin. Frontend bo‘lmaguncha
-   `CORS_ORIGINS=[]`. Frontend tayyor bo‘lsa faqat uning aniq HTTPS originini kiriting.
+   `.env`da `ENVIRONMENT=production`, `ALLOWED_HOSTS`ga API va frontend domenini
+   qo‘shing; localhost va 127.0.0.1 healthcheck uchun qolsin. Frontend API’ga
+   same-origin rewrite orqali murojaat qilgani uchun `CORS_ORIGINS=[]` yetarli;
+   faqat brauzer boshqa origin’dan chaqirsa, aniq HTTPS originini kiriting.
 4. `/srv/construction-crm/.env` faqat serverda tursin, `chmod 600 .env` qiling.
    Birinchi ishga tushirishdan oldin `config --quiet` bajaring. `config`ni
    `--quiet`siz chat/logga chiqarmang: parollar ochilib qolishi mumkin.

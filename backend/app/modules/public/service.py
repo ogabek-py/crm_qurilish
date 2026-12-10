@@ -1,11 +1,12 @@
 from typing import Annotated
 
 from fastapi import HTTPException, Path, Query
+from sqlalchemy.exc import IntegrityError
 from sqlmodel import select
 
 from app.core.db import SessionDep
 from app.modules.catalog.models import Apartment, Company, Complex
-from app.modules.catalog.schemas import ApartmentRead, LeadCreate
+from app.modules.catalog.schemas import ApartmentRead, LeadCreate, PublicCompanyRead
 from app.modules.leads.models import Lead
 
 
@@ -14,6 +15,17 @@ async def company_id(session, slug):
     if company is None:
         raise HTTPException(404, "Kompaniya topilmadi")
     return company.id
+
+
+async def profile(slug: str, session: SessionDep) -> PublicCompanyRead:
+    company = (await session.exec(select(Company).where(Company.slug == slug))).first()
+    if company is None:
+        raise HTTPException(404, "Kompaniya topilmadi")
+    return PublicCompanyRead(
+        slug=company.slug,
+        name=company.name,
+        demo=company.slug.startswith("demo"),
+    )
 
 
 async def apartments(
@@ -65,6 +77,17 @@ async def complexes(slug: str, session: SessionDep):
 
 async def submit(slug: str, data: LeadCreate, session: SessionDep):
     tenant = await company_id(session, slug)
+    if data.request_key is not None:
+        existing = (
+            await session.exec(
+                select(Lead).where(
+                    Lead.company_id == tenant,
+                    Lead.request_key == data.request_key,
+                )
+            )
+        ).first()
+        if existing is not None:
+            return existing
     apartment = (
         await session.exec(
             select(Apartment).where(
@@ -78,6 +101,21 @@ async def submit(slug: str, data: LeadCreate, session: SessionDep):
         raise HTTPException(409, "Xonadon mavjud emas")
     lead = Lead(company_id=tenant, **data.model_dump(exclude={"consent"}))
     session.add(lead)
-    await session.commit()
+    try:
+        await session.commit()
+    except IntegrityError:
+        await session.rollback()
+        if data.request_key is not None:
+            existing = (
+                await session.exec(
+                    select(Lead).where(
+                        Lead.company_id == tenant,
+                        Lead.request_key == data.request_key,
+                    )
+                )
+            ).first()
+            if existing is not None:
+                return existing
+        raise
     await session.refresh(lead)
     return lead

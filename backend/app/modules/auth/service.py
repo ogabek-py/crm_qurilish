@@ -69,12 +69,17 @@ def require_permission(permission: str):
     return check
 
 
-def me(user: UserDep):
+async def me(user: UserDep, session: SessionDep):
+    from app.modules.catalog.models import Company
+
+    company = await session.get(Company, user.company_id)
     return {
         "id": user.id,
         "username": user.username,
         "role": user.role,
         "company_id": user.company_id,
+        "company_slug": company.slug if company else None,
+        "company_name": company.name if company else None,
         "permissions": sorted(PERMISSIONS[user.role]),
     }
 
